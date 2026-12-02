@@ -54,7 +54,9 @@ independent review that must not be self-certified.
 - [ ] Synchronize the repository's `render.yaml` Blueprint.
 - [ ] Set `regbot-web.REGBOT_API_URL` to the deployed FastAPI public URL.
 - [ ] Confirm `regbot-api /health` returns JSON rather than Streamlit HTML.
-- [ ] Confirm `/api/meta/store` reports `retrieval_ready: true` and 8,078 manifest chunks.
+- [ ] Confirm `/api/meta/store` reports `retrieval_ready: true`. For a clean build of the
+      unmodified shipped corpus, expect `manifest_chunk_count: 8053` from the
+      [deployment-aligned baseline](benchmarks/2026-10-29.json).
 - [ ] Confirm the Next.js public-user flow can run a consent check with at least one cited chunk.
 - [ ] Decide whether administrator uploads must persist. If yes, attach a persistent disk and
       initialize `REGBOT_STORE` from the runtime start command because Render disks are not
