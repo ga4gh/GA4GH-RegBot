@@ -145,6 +145,16 @@ class TestProvisionCap(unittest.TestCase):
             ["dense-00", "lexical-00"] + bm25_ids[36:42],
         )
 
+    def test_zero_top_k_returns_no_hits_without_encoding(self) -> None:
+        r, dense_ids, bm25_ids = self._crowded_retriever()
+        with (
+            patch.object(r, "_dense_candidates", return_value=dense_ids),
+            patch.object(r, "_bm25_candidates", return_value=bm25_ids),
+        ):
+            hits = r.retrieve("participant consent", top_k=0)
+        self.assertEqual(hits, [])
+        r._model.encode.assert_not_called()
+
     def test_disabled_cap_keeps_fused_ranking(self) -> None:
         r, dense_ids, bm25_ids = self._crowded_retriever()
         with (
