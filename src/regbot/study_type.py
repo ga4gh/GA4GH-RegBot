@@ -54,15 +54,31 @@ _STUDY_KEYWORDS: List[Tuple[str, List[str]]] = [
     ),
 ]
 
+# Short abbreviations and phase numbers must match a whole word: "wes" is inside "western" and
+# "lowest", and "phase i" is inside "phase iii" and "phase is". Longer keywords still match inside
+# other words, so "biobanking", "cohorts" and "bioethics committee" keep counting.
+_WHOLE_WORD_KEYWORDS = {"irb", "wgs", "wes", "gwas", "phase i", "phase ii", "phase iii"}
+
+
+def _keyword_pattern(kw: str) -> re.Pattern[str]:
+    if kw in _WHOLE_WORD_KEYWORDS:
+        return re.compile(rf"\b{re.escape(kw)}\b")
+    return re.compile(re.escape(kw))
+
+
+_STUDY_PATTERNS: List[Tuple[str, List[re.Pattern[str]]]] = [
+    (name, [_keyword_pattern(kw) for kw in kws]) for name, kws in _STUDY_KEYWORDS
+]
+
 
 def detect_study_type(text: str) -> str:
     if not text or not text.strip():
         return "unspecified"
     lowered = text.lower()
     scores: Dict[str, int] = {name: 0 for name, _ in _STUDY_KEYWORDS}
-    for name, kws in _STUDY_KEYWORDS:
-        for kw in kws:
-            if kw in lowered:
+    for name, patterns in _STUDY_PATTERNS:
+        for pattern in patterns:
+            if pattern.search(lowered):
                 scores[name] += 1
     best = max(scores.values())
     if best == 0:
