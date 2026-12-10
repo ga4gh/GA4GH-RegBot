@@ -5,7 +5,7 @@ import os
 import unittest
 from unittest import mock
 
-from src.regbot.compliance import analyze_compliance
+from src.regbot.compliance import analyze_compliance, chat_followup_policy_qa
 
 CHUNKS = [
     {
@@ -41,7 +41,7 @@ INVALID_RESPONSES = (
 
 
 class TestComplianceResponseParsing(unittest.TestCase):
-    def _analyze(self, contents, *, retries=1):
+    def _analyze(self, contents, *, retries=1, chunks=None):
         responses = [
             mock.Mock(choices=[mock.Mock(message=mock.Mock(content=content))])
             for content in contents
@@ -55,7 +55,7 @@ class TestComplianceResponseParsing(unittest.TestCase):
         ):
             report = analyze_compliance(
                 "Participants consent to genomic research.",
-                CHUNKS,
+                CHUNKS if chunks is None else chunks,
                 study_type="genomic_research",
                 api_key="test-key",
                 max_grounding_retries=retries,
@@ -108,6 +108,43 @@ class TestComplianceResponseParsing(unittest.TestCase):
                 self.assertEqual(report["coverage"], "partial")
                 self.assertTrue(report["grounding"]["ok"])
                 self.assertFalse(report["needs_human_review"])
+
+    def test_report_retries_citation_to_excerpt_left_out_of_prompt(self) -> None:
+        omitted = {"id": "policy_omitted", "text": "Consent must be informed. " * 550}
+        invalid_response = VALID_RESPONSE.replace("policy_c1", "policy_omitted")
+        report, completion = self._analyze(
+            [invalid_response, VALID_RESPONSE], chunks=[*CHUNKS, omitted]
+        )
+
+        first_prompt = completion.call_args_list[0].kwargs["messages"][-1]["content"]
+        self.assertIn("[chunk_id=policy_c1 ", first_prompt)
+        self.assertNotIn("[chunk_id=policy_omitted ", first_prompt)
+        self.assertEqual(completion.call_count, 2)
+        self.assertTrue(report["grounding"]["ok"])
+        self.assertEqual(report["grounding"]["allowed_chunk_count"], 1)
+        self.assertEqual(report["recommendations"][0]["evidence_chunk_ids"], ["policy_c1"])
+
+    def test_chat_rejects_persistent_citation_to_omitted_excerpt(self) -> None:
+        omitted = {"id": "policy_omitted", "text": "Consent must be informed. " * 550}
+        invalid = mock.Mock(message=mock.Mock(content="See [chunk_id=policy_omitted]."))
+        client = mock.Mock()
+        completion = client.chat.completions.create
+        completion.return_value = mock.Mock(choices=[invalid])
+
+        with (
+            mock.patch.dict(os.environ, {"REGBOT_LLM_PROVIDER": "openai"}),
+            mock.patch("src.regbot.compliance.OpenAI", return_value=client),
+        ):
+            reply = chat_followup_policy_qa(
+                [*CHUNKS, omitted],
+                "Participants consent to genomic research.",
+                [{"role": "user", "content": "What applies?"}],
+                api_key="test-key",
+            )
+
+        self.assertIn("CHAT_CITATION_GROUNDING_FAILED", reply)
+        self.assertNotIn("policy_omitted", reply)
+        self.assertEqual(completion.call_count, 2)
 
 
 if __name__ == "__main__":

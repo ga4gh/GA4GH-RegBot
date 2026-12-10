@@ -313,11 +313,11 @@ escalates any partial or total drop for human review.
 
 These rules are **code-enforced** on the LLM path:
 
-1. `evidence_chunk_ids` and `citations[].chunk_id` ⊆ retrieved chunk ids for this request.
+1. `evidence_chunk_ids` and `citations[].chunk_id` ⊆ chunk ids included in the policy excerpts sent to the model.
 2. Violations → automatic retry with explicit allow-list (`max_grounding_retries`).
 3. Token recall vs cited chunk texts ≥ `REGBOT_MIN_TOKEN_OVERLAP` (default `0.06`); drops recorded in `grounding.overlap`.
 4. Offline keyword fallback: evidence selected lexically, overlap-filtered, and audited
-   against the same retrieved chunk-id allow-list.
+   against the retrieved chunk-id allow-list.
 
 ---
 

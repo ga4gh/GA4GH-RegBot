@@ -50,7 +50,7 @@ _CHAT_CITATION_RE = re.compile(r"\[chunk_id=([^\]\s]+)\]")
 
 
 def _invalid_chat_citation_ids(reply: str, chunks: List[Dict[str, Any]]) -> List[str]:
-    """Return explicit chat citations that are absent from the retrieved evidence set."""
+    """Return explicit chat citations that are absent from the prompt evidence."""
     allow = allowed_chunk_ids(chunks)
     cited = _CHAT_CITATION_RE.findall(reply)
     return sorted({chunk_id for chunk_id in cited if chunk_id not in allow})
@@ -74,8 +74,12 @@ def coverage_from_missing_count(missing_count: int, total_topics: int) -> str:
     return "incomplete"
 
 
-def _format_evidence(chunks: List[Dict[str, Any]], max_chars: int = 12000) -> str:
+def _format_evidence(
+    chunks: List[Dict[str, Any]], max_chars: int = 12000
+) -> tuple[str, List[Dict[str, Any]]]:
+    """Return the prompt excerpts and the chunks included within the limit."""
     parts: List[str] = []
+    included: List[Dict[str, Any]] = []
     used = 0
     for c in chunks:
         meta = c.get("metadata") or {}
@@ -84,12 +88,14 @@ def _format_evidence(chunks: List[Dict[str, Any]], max_chars: int = 12000) -> st
             f"page={meta.get('page',0)} category={meta.get('category','?')}]"
         )
         body = c.get("text", "").strip()
-        block = f"{header}\n{body}\n"
-        if used + len(block) > max_chars:
+        block = f"{header}\n{body}".rstrip()
+        size = len(block) + (2 if parts else 0)
+        if used + size > max_chars:
             break
         parts.append(block)
-        used += len(block)
-    return "\n".join(parts).strip()
+        included.append(c)
+        used += size
+    return "\n\n".join(parts), included
 
 
 def _parse_report_json(raw: str) -> Dict[str, Any]:
@@ -274,8 +280,8 @@ def analyze_compliance(
             grounding_strict=grounding_strict,
         )
 
-    allow = allowed_chunk_ids(chunks)
-    evidence = _format_evidence(chunks)
+    evidence, prompt_chunks = _format_evidence(chunks)
+    allow = allowed_chunk_ids(prompt_chunks)
     if use_ollama:
         model_name = model or DEFAULT_OLLAMA_MODEL
         client = OpenAI(
@@ -423,7 +429,7 @@ def analyze_compliance(
                     "treat recommendations as ungrounded."
                 )
                 out["notes"] = (out.get("notes") or "") + note
-                return apply_phase3_enrichment(out, chunks)
+                return apply_phase3_enrichment(out, prompt_chunks)
             suffix = (
                 "\n\nGROUNDING_FIX_REQUIRED:\n"
                 + "\n".join(f"- {issue}" for issue in audit["issues"])
@@ -437,7 +443,7 @@ def analyze_compliance(
 
         filt, ometa = filter_recommendations_by_token_overlap(
             out["recommendations"],
-            chunks,
+            prompt_chunks,
             min_overlap=overlap_floor,
         )
         out["recommendations"] = filt
@@ -463,7 +469,7 @@ def analyze_compliance(
                     out.get("notes", "")
                     + " Recommendations failed token-overlap checks after retries."
                 )
-                return apply_phase3_enrichment(out, chunks)
+                return apply_phase3_enrichment(out, prompt_chunks)
             suffix = (
                 "\n\nTOKEN_OVERLAP_FIX_REQUIRED:\n"
                 f"- Minimum token recall vs cited chunks: {overlap_floor}\n"
@@ -476,9 +482,9 @@ def analyze_compliance(
         merged["ok"] = True
         out["grounding"] = merged
         out["grounding_attempts"] = attempts
-        return apply_phase3_enrichment(out, chunks)
+        return apply_phase3_enrichment(out, prompt_chunks)
 
-    return apply_phase3_enrichment(out, chunks)
+    return apply_phase3_enrichment(out, prompt_chunks)
 
 
 def chat_followup_policy_qa(
@@ -523,7 +529,7 @@ def chat_followup_policy_qa(
         model_name = model or DEFAULT_LLM_MODEL
         client = OpenAI(api_key=api_key, max_retries=OPENAI_MAX_RETRIES)
 
-    evidence = _format_evidence(chunks)
+    evidence, prompt_chunks = _format_evidence(chunks)
     study_guess = detect_study_type(consent_text)
     system = (
         "You are a research regulatory navigation assistant for genomic data sharing. Not legal advice.\n\n"
@@ -563,9 +569,9 @@ def chat_followup_policy_qa(
             temperature=0.3,
         )
         reply = (resp.choices[0].message.content or "").strip() or "(empty reply)"
-        invalid_ids = _invalid_chat_citation_ids(reply, chunks)
+        invalid_ids = _invalid_chat_citation_ids(reply, prompt_chunks)
         if invalid_ids:
-            allow = sorted(allowed_chunk_ids(chunks))
+            allow = sorted(allowed_chunk_ids(prompt_chunks))
             logger.warning("Chat reply cited unknown chunk ids: %s", invalid_ids)
             correction: List[ChatCompletionMessageParam] = [
                 *history,
@@ -574,7 +580,7 @@ def chat_followup_policy_qa(
                     "role": "user",
                     "content": (
                         "Rewrite the complete answer because the previous response cited chunk ids "
-                        f"outside the retrieved evidence set: {invalid_ids}. Use only these exact "
+                        f"outside the policy excerpts in the prompt: {invalid_ids}. Use only these exact "
                         f"chunk ids when citing policy text: {allow}. Do not mention or reuse any "
                         "other chunk id."
                     ),
@@ -586,7 +592,7 @@ def chat_followup_policy_qa(
                 temperature=0.1,
             )
             reply = (resp.choices[0].message.content or "").strip() or "(empty reply)"
-            invalid_ids = _invalid_chat_citation_ids(reply, chunks)
+            invalid_ids = _invalid_chat_citation_ids(reply, prompt_chunks)
             if invalid_ids:
                 logger.warning(
                     "Corrected chat reply still cited unknown chunk ids: %s", invalid_ids
