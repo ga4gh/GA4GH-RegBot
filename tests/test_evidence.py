@@ -358,7 +358,6 @@ class TestReportIntegration(unittest.TestCase):
         self.assertEqual(report["recommendations"], [])
         self.assertTrue(report["needs_human_review"])
 
-
     def test_offline_fallback_respects_custom_min_token_overlap(self) -> None:
         import os
         from unittest import mock
