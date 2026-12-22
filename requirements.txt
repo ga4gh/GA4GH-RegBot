@@ -1,5 +1,6 @@
 # RegBot uses Chroma's in-process PersistentClient, not its HTTP server. The server-only
-# audit exceptions are individually reviewed in docs/RELEASE_CHECKLIST.md.
+# audit exceptions, and those for its orjson dependency, are individually reviewed in
+# docs/RELEASE_CHECKLIST.md.
 chromadb==1.5.9
 pydantic-settings>=2.0.0,<3.0.0
 openai==1.7.0
@@ -12,8 +13,8 @@ pypdf==6.21.4
 python-dotenv==1.2.2
 tiktoken==0.5.2; python_version < "3.14"
 sentence-transformers==5.7.0
-transformers==5.14.1
-huggingface_hub==1.27.0
+transformers==5.25.1
+huggingface_hub==2.8.0
 # NumPy 2.3+ publishes type stubs that require Python 3.12 syntax, while RegBot supports
 # Python 3.11. Keep the newest compatible 2.2 release until the minimum Python moves.
 numpy==2.2.6
