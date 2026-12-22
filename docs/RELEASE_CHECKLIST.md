@@ -41,6 +41,11 @@ independent review that must not be self-certified.
       6.20+ otherwise collapses in the Singapore statutes. Compared the loader's output for all
       38 corpus PDFs under both releases, rebuilt the store (8,053 chunks, chunk ids unchanged)
       and re-ran the benchmark with identical gate figures.
+- [x] Re-audited dependencies on 2026-12-22: transformers 5.25.1 (CVE-2026-145808), which needs
+      huggingface_hub 2.x; orjson and Pillow advisories without a fixed release are excepted
+      below. Token ids and embeddings of 1,500 sampled chunks matched the previous releases; a
+      clean rebuild (8,053 chunks, ids and text unchanged) gave identical benchmark figures for
+      all 41 queries.
 - [x] Version and user/developer/demo documentation updated for `0.1.0`.
 
 ## Intentionally pending
@@ -62,7 +67,7 @@ independent review that must not be self-certified.
 
 No commit, tag, push, merge, or release publication is performed by this checklist.
 
-## Dependency advisory applicability (2026-10-29)
+## Dependency advisory applicability (2026-12-22)
 
 `pypdf==6.21.4` fixes the eleven advisories published against 6.19.0 (fixed between 6.20.0
 and 6.21.2), on top of PYSEC-2026-4153 to PYSEC-2026-4160 (6.19.0) and the 6.16.1 fixes
@@ -86,3 +91,16 @@ Sources: [upstream report](https://github.com/chroma-core/chroma/issues/7588),
 Reassess these exceptions before enabling Chroma's HTTP server, accepting caller-supplied
 collection configuration, or changing the embedded-store architecture. The exact audit
 command and exception IDs are maintained in `.github/workflows/ci.yml`.
+
+orjson 3.13.0 and Pillow 13.0.0 are the latest releases and have no fixed version for the
+following advisories. RegBot imports neither package, and a traced ingest, retrieval and
+unit-test run made no orjson call. These are also applicability exceptions, to be removed
+when a patched release is available:
+
+| Advisory | Vulnerable surface | Why it is not exposed here |
+| --- | --- | --- |
+| PYSEC-2026-4403 | `orjson.loads()` key-cache collisions | orjson is installed for Chroma, which imports it only in its HTTP client and server modules; RegBot uses neither. API requests are parsed by FastAPI with the standard `json` module. |
+| PYSEC-2026-4404 | `orjson.dumps()` buffer overflow for lists | Same: no RegBot response or store write is serialized with orjson. |
+| PYSEC-2026-4405 | `orjson.loads()` of a released `memoryview` | Same: no RegBot code path passes a buffer to orjson. |
+| PYSEC-2026-4406 | `orjson.dumps()` out-of-bounds write for nested arrays | Same as PYSEC-2026-4404. |
+| CVE-2026-137940 | Pillow `ImageMath` integer divide/modulo crash | Pillow is installed for Streamlit; RegBot performs no `ImageMath` operation and accepts only PDF and text uploads. |
