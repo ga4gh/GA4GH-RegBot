@@ -320,6 +320,38 @@ class TestStudyType(unittest.TestCase):
             "genomic_research",
         )
 
+    def test_keywords_inside_other_words_do_not_count(self) -> None:
+        cases = [
+            # "wes" is inside "western", "lowest" and "newest".
+            ("A survey of dietary habits among adults in western Europe.", "unspecified"),
+            ("Participants with the lowest and newest scores are contacted first.", "unspecified"),
+            # "phase i" and "phase ii" are inside "phase iii".
+            (
+                "Biospecimens are stored in the biobank; a later phase iii trial may use them.",
+                "biobank",
+            ),
+            # "phase i" is inside "phase is".
+            ("The recruitment phase is followed by a longitudinal follow-up.", "cohort_study"),
+        ]
+        for text, expected in cases:
+            with self.subTest(text=text):
+                self.assertEqual(detect_study_type(text), expected)
+
+    def test_keywords_still_match_their_own_word_forms(self) -> None:
+        cases = [
+            ("Samples come from WES and WGS of the same donors.", "genomic_research"),
+            ("Consent covers biobanking of blood samples.", "biobank"),
+            (
+                "This interventional study needs IRB-approved randomized allocation.",
+                "clinical_trial",
+            ),
+            ("Data from two longitudinal cohorts are pooled.", "cohort_study"),
+            ("A phase i/ii dose-escalation study.", "clinical_trial"),
+        ]
+        for text, expected in cases:
+            with self.subTest(text=text):
+                self.assertEqual(detect_study_type(text), expected)
+
 
 if __name__ == "__main__":
     unittest.main()
