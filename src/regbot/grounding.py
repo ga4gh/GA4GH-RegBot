@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Any, Dict, List, Set
 
-from src.regbot.text_utils import tokenize
+from src.regbot.text_utils import grounding_tokens, tokenize
 from src.regbot.types import RecommendationItem
 
 
@@ -41,9 +41,9 @@ def normalize_recommendations(raw: Any) -> List[RecommendationItem]:
 def max_token_recall_against_chunks(rec_text: str, chunk_texts: List[str]) -> float:
     """
     Max over cited chunks of |T(rec) ∩ T(chunk)| / max(1, |T(rec)|).
-    Measures whether the recommendation wording is supported by chunk vocabulary.
+    Excludes common words from T(rec), so they cannot count as lexical support.
     """
-    tr = set(tokenize(rec_text))
+    tr = grounding_tokens(rec_text)
     if not tr:
         return 0.0
     best = 0.0

@@ -37,6 +37,23 @@ class TestTokenOverlap(unittest.TestCase):
         self.assertEqual(len(kept), 0)
         self.assertTrue(meta["dropped_all"])
 
+    def test_filter_drops_stopword_only_overlap(self) -> None:
+        chunks = [{"id": "c1", "text": "The participant may withdraw consent in the study."}]
+        recommendations = [
+            {"text": "The researcher must be paid in dollars.", "evidence_chunk_ids": ["c1"]}
+        ]
+
+        kept, meta = filter_recommendations_by_token_overlap(
+            recommendations, chunks, min_overlap=0.06
+        )
+
+        self.assertEqual(kept, [])
+        self.assertTrue(meta["dropped_all"])
+        self.assertEqual(meta["dropped"][0]["score"], 0.0)
+
+    def test_stopword_only_recommendation_scores_zero(self) -> None:
+        self.assertEqual(max_token_recall_against_chunks("the and of", ["the and of"]), 0.0)
+
     def test_filter_keeps_aligned_text(self) -> None:
         chunks = [
             {
