@@ -173,6 +173,66 @@ def tokenize(text: str) -> List[str]:
     return tokens
 
 
+# Tokens too common in policy prose to signal a real lexical link.
+_GROUNDING_STOPWORDS = {
+    "the",
+    "a",
+    "an",
+    "and",
+    "or",
+    "of",
+    "to",
+    "in",
+    "for",
+    "on",
+    "with",
+    "by",
+    "is",
+    "are",
+    "be",
+    "as",
+    "that",
+    "this",
+    "it",
+    "at",
+    "from",
+    "should",
+    "must",
+    "may",
+    "can",
+    "will",
+    "any",
+    "all",
+    "not",
+    "if",
+    "when",
+    "where",
+    "what",
+    "how",
+    "why",
+    "who",
+    "whom",
+    "whose",
+    "whether",
+    "happen",
+    "happens",
+    "which",
+    "their",
+    "its",
+    "such",
+    "these",
+    "data",
+    "use",
+    "used",
+    "using",
+}
+
+
+def grounding_tokens(text: str) -> set[str]:
+    """Return unique lexical tokens, excluding generic words for grounding checks."""
+    return set(tokenize(text)) - _GROUNDING_STOPWORDS
+
+
 def chunk_spans(
     text: str,
     chunk_size: int = 900,
