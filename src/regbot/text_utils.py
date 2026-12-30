@@ -155,6 +155,17 @@ def fold_plural(word: str) -> str:
     return word
 
 
+def min_prompt_tokens(text: str) -> int:
+    """Low estimate of how many tokens a language model needs for ``text``.
+
+    The usual tokenizers need at least one token per space-separated word. CJK text has few
+    spaces, so two of its characters count as one word and its punctuation does not count.
+    """
+    cjk = r"[\u3400-\u4dbf\u4e00-\u9fff\u3040-\u30ff\uac00-\ud7af]"
+    words = re.sub(cjk + r"|[\u3000-\u303f\uff00-\uffef]", " ", text).split()
+    return len(words) + len(re.findall(cjk, text)) // 2
+
+
 def tokenize(text: str) -> List[str]:
     """Tokenize Latin text and CJK text for BM25.
 

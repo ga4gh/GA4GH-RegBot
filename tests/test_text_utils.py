@@ -9,6 +9,7 @@ from src.regbot.text_utils import (
     detect_headings,
     fold_plural,
     is_hard_wrapped,
+    min_prompt_tokens,
     section_for_offset,
     sections_for_span,
     tokenize,
@@ -55,6 +56,16 @@ class TestTextUtils(unittest.TestCase):
 
     def test_tokenize_cjk_as_bigrams(self) -> None:
         self.assertEqual(tokenize("数据出境"), ["数据", "据出", "出境"])
+
+    def test_min_prompt_tokens_counts_words_and_pairs_of_cjk_characters(self) -> None:
+        for text, tokens in (
+            ("", 0),
+            ("Data may be shared.", 4),
+            ("数据，出境。", 2),
+            ("DNA 数据 출국", 3),
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(min_prompt_tokens(text), tokens)
 
     def test_chunk_text_overlap(self) -> None:
         text = "a" * 100
