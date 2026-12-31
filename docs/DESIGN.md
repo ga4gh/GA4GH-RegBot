@@ -136,7 +136,7 @@ Pool sizes are overridable via `REGBOT_SEMANTIC_CANDIDATES` / `REGBOT_BM25_CANDI
 
 Each ingested unit is addressable for retrieval, BM25, and citation verification.
 
-**Implemented today** (8,078 chunks; `section` where the source is line-structured):
+**Implemented today** (8,019 chunks; `section` where the source is line-structured):
 
 ```json
 {
@@ -170,10 +170,10 @@ Each ingested unit is addressable for retrieval, BM25, and citation verification
 the underlying clause, so the distinction is machine-readable rather than left to a
 disclaimer inside the text, and both UIs badge a `summary` citation in red.
 
-Manifest v0.6 contains 85 documents and the rebuilt store contains 8,078 chunks: 6,528
-primary-source, 1,540 reference-translation, and 10 contributor-summary chunks. Gold v0.9
+Manifest v0.6 contains 85 documents and the rebuilt store contains 8,019 chunks: 6,475
+primary-source, 1,534 reference-translation, and 10 contributor-summary chunks. Gold v0.9
 resolves all 56 anchors and the formal contributor-labelled engineering run scores
-provision recall@8 0.9102; the independent mentor review needed for an externally validated
+provision recall@8 0.9053; the independent mentor review needed for an externally validated
 claim is still pending. Its bounded source scope is complete under
 [`CORPUS_SCOPE.md`](CORPUS_SCOPE.md). Regional full text is present
 for SG, CN, TW, KR, JP and HK;
@@ -186,11 +186,11 @@ short standalone lines between blank lines, rejecting `Key: value` front matter,
 items, multi-sentence prose, unbalanced parentheses, and lines ending on a continuation
 word. Chunks inherit the nearest heading at or before their start offset.
 
-Coverage is 3,764/8,078 chunks (47%) — line-structured statutes expose reliable headings,
+Coverage is 3,761/8,019 chunks (47%) — line-structured statutes expose reliable headings,
 while the larger PDF corpus lowers the percentage. The official GDPR text is line-structured, so all 99
 Articles are detected and a heading is merged with its title (`Article 9 — Processing of
 special categories of personal data`). **Nearly all PDF chunks have no `section`**
-(8 of 3,829 currently have one). `pypdf` emits one line per *visual* line, so heading, subheading
+(5 of 3,767 currently have one). `pypdf` emits one line per *visual* line, so heading, subheading
 and body text land on a single line while ordinary wrapped prose sits between blank lines —
 the exact shape a standalone-line rule mistakes for headings. A first implementation
 without that guard produced labels like *"the autonomous decision-making of data subjects

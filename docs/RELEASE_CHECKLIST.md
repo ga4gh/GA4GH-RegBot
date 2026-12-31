@@ -8,12 +8,12 @@ independent review that must not be self-certified.
 - [x] Scope-complete 85-document corpus; fetch validation passes for all 83 reproducible targets.
 - [x] PDF running headers, recognized front matter, and audited extraction splits cleaned.
 - [x] Exact dense retrieval, scope-local BM25, deterministic fusion, and provision diversity.
-- [x] Gold v0.9 resolves all 56 anchors across 41 queries against the 8,078-chunk,
+- [x] Gold v0.9 resolves all 56 anchors across 41 queries against the 8,019-chunk,
       85-document v0.6 store; any unresolved or partially unresolved query now fails the CLI.
 - [x] Full-corpus contributor-labelled engineering benchmark recorded in
-      `docs/eval_results.md`: provision recall@8 0.9102, chunk recall@8 0.7110, MRR@8 0.5992.
+      `docs/eval_results.md`: provision recall@8 0.9053, chunk recall@8 0.7346, MRR@8 0.5951.
 - [x] Current clean-store rebuild completed without errors; two independent benchmark
-      processes returned identical JSON, and the stricter 0.911 negative control failed.
+      processes returned identical JSON, and the stricter 0.906 negative control failed.
       The earlier four-run record is retained with the historical poster snapshot.
 - [x] Scheduled benchmark enforces the internal regression floor
       `provision_recall@8 >= 0.90` and uploads its report.
@@ -46,6 +46,11 @@ independent review that must not be self-certified.
       below. Token ids and embeddings of 1,500 sampled chunks matched the previous releases; a
       clean rebuild (8,053 chunks, ids and text unchanged) gave identical benchmark figures for
       all 41 queries.
+- [x] Updated pypdf to 7.2.0 on 2027-01-01 (CVE-2026-150312). The version bump alone lowers
+      provision recall@8 to 0.8992, below the gate, which pull-request CI does not measure, so
+      the loader now also drops spaces at line ends. Compared the loader's output for all 38
+      corpus PDFs, rebuilt the store (8,019 chunks) and re-ran the benchmark: provision
+      recall@8 0.9053, down from 0.9102 because one query's gold phrase matches two more pages.
 - [x] Version and user/developer/demo documentation updated for `0.1.0`.
 
 ## Intentionally pending
@@ -59,7 +64,7 @@ independent review that must not be self-certified.
 - [ ] Synchronize the repository's `render.yaml` Blueprint.
 - [ ] Set `regbot-web.REGBOT_API_URL` to the deployed FastAPI public URL.
 - [ ] Confirm `regbot-api /health` returns JSON rather than Streamlit HTML.
-- [ ] Confirm `/api/meta/store` reports `retrieval_ready: true` and 8,078 manifest chunks.
+- [ ] Confirm `/api/meta/store` reports `retrieval_ready: true` and 8,019 manifest chunks.
 - [ ] Confirm the Next.js public-user flow can run a consent check with at least one cited chunk.
 - [ ] Decide whether administrator uploads must persist. If yes, attach a persistent disk and
       initialize `REGBOT_STORE` from the runtime start command because Render disks are not
@@ -67,13 +72,22 @@ independent review that must not be self-certified.
 
 No commit, tag, push, merge, or release publication is performed by this checklist.
 
-## Dependency advisory applicability (2026-12-22)
+## Dependency advisory applicability (2027-01-01)
 
-`pypdf==6.21.4` fixes the eleven advisories published against 6.19.0 (fixed between 6.20.0
-and 6.21.2), on top of PYSEC-2026-4153 to PYSEC-2026-4160 (6.19.0) and the 6.16.1 fixes
-(PYSEC-2026-3910, PYSEC-2026-3911, PYSEC-2026-3913). CI excepts no pypdf advisory.
+`pypdf==7.2.0` fixes CVE-2026-150312 (memory use of crafted character maps), on top of the
+eleven advisories published against 6.19.0 (fixed between 6.20.0 and 6.21.2), PYSEC-2026-4153
+to PYSEC-2026-4160 (6.19.0) and the 6.16.1 fixes (PYSEC-2026-3910, PYSEC-2026-3911,
+PYSEC-2026-3913). CI excepts no pypdf advisory.
 The [XForm text-extraction advisory](https://github.com/py-pdf/pypdf/security/advisories/GHSA-763m-79hh-57f2)
 is relevant to uploaded PDF processing, so it is fixed rather than excepted.
+
+As of 2027-01-01 upstream lists seven more advisories that affect 7.2.0 and that the audit
+databases do not carry yet. 7.4.2 fixes six of them;
+[GHSA-rvrg-hgq3-7xhv](https://github.com/py-pdf/pypdf/security/advisories/GHSA-rvrg-hgq3-7xhv)
+needs 7.5.0, which is not released. 7.4.2 also removes `_layout_mode_fonts`, which the
+space-width correction in `src/regbot/ingestion.py` overrides, so 7 of the 38 corpus PDFs fail
+to load. Adapt the loader before that upgrade, then rebuild the store and run the benchmark:
+pull-request CI does neither.
 
 Chroma 1.5.9 remains affected by the following HTTP-server advisories. These are
 applicability exceptions, not claims that the dependency is patched:

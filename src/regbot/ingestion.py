@@ -129,7 +129,12 @@ def _strip_pdf_front_matter(pages: List[str]) -> List[str]:
 
 
 def _repair_pdf_text(text: str) -> str:
-    """Repair audited pypdf word splits without guessing arbitrary whitespace joins."""
+    """
+    Repair audited pypdf word splits without guessing arbitrary whitespace joins.
+
+    Spaces at line ends are dropped as well. They are invisible, but count towards the
+    chunk window, and only plain extraction leaves them: layout cleanup already strips them.
+    """
     replacements = {
         r"\bST\s+A\s+TUTES\b": "STATUTES",
         r"\bof\s+fence\b": "offence",
@@ -145,7 +150,7 @@ def _repair_pdf_text(text: str) -> str:
     }
     for pattern, replacement in replacements.items():
         text = re.sub(pattern, replacement, text)
-    return text
+    return re.sub(r"[ \t]+$", "", text, flags=re.MULTILINE)
 
 
 _LONG_TOKEN_RE = re.compile(r"[A-Za-z]{24,}")
