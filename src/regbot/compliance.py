@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 import logging
 import re
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Sequence
 
 import httpx
 from openai import (
@@ -33,6 +33,7 @@ from src.regbot.grounding import (
     normalize_recommendations,
 )
 from src.regbot.study_type import detect_study_type
+from src.regbot.text_utils import min_prompt_tokens
 from src.regbot.types import RecommendationItem
 
 logger = logging.getLogger(__name__)
@@ -47,6 +48,32 @@ _LEGACY_STATUS_TO_COVERAGE = {
     "unknown": "unknown",
 }
 _CHAT_CITATION_RE = re.compile(r"\[chunk_id=([^\]\s]+)\]")
+_CONTEXT_ERROR_RE = re.compile(r"context[ _](length|size|window)", re.IGNORECASE)
+_CONTEXT_ACTION = (
+    "Give the model a larger context, because the policy excerpts and the consent text do not "
+    "fit into it, or shorten the consent text, then retry. For Ollama, restart the server with "
+    "OLLAMA_CONTEXT_LENGTH=16384. llama3 holds at most 8192 tokens, so a very long text also "
+    "needs another model."
+)
+_CHAT_CONTEXT_REPLY = (
+    "RegBot could not answer from the policy excerpts.\n\n"
+    f"What to do: {_CONTEXT_ACTION}\n\n"
+    "Error code: LLM_CONTEXT_TOO_SMALL"
+)
+
+
+def _prompt_was_cut(resp: Any, messages: Sequence[ChatCompletionMessageParam]) -> bool:
+    """
+    Whether the model read less than ``messages``.
+
+    Ollama drops the start of a prompt that exceeds its context length and still answers with
+    HTTP 200. RegBot's rules and policy excerpts are at the start, so the answer looks normal
+    but rests on none of them. The reported prompt size shows it: it is then below even a low
+    estimate of what the messages need.
+    """
+    used = getattr(getattr(resp, "usage", None), "prompt_tokens", None)
+    needed = sum(min_prompt_tokens(str(m.get("content") or "")) for m in messages)
+    return isinstance(used, int) and 0 < used < needed
 
 
 def _invalid_chat_citation_ids(reply: str, chunks: List[Dict[str, Any]]) -> List[str]:
@@ -389,6 +416,24 @@ def analyze_compliance(
                 error_code=error_code,
                 action=action,
             )
+        except BadRequestError as e:
+            # Ollama cuts the prompt silently for models such as llama3, but answers with
+            # HTTP 400 for a model that also reads images.
+            if not _CONTEXT_ERROR_RE.search(str(e)):
+                raise
+            prompt_fits = False
+        else:
+            prompt_fits = not _prompt_was_cut(resp, messages)
+        if not prompt_fits:
+            logger.warning("Compliance prompt exceeds the context length of %s", model_name)
+            return _fallback_after_api_error(
+                consent_text,
+                study_type,
+                chunks,
+                grounding_strict=grounding_strict,
+                error_code="LLM_CONTEXT_TOO_SMALL",
+                action=_CONTEXT_ACTION,
+            )
         parse_issue = None
         try:
             data = _parse_report_json(resp.choices[0].message.content or "")
@@ -568,6 +613,11 @@ def chat_followup_policy_qa(
             messages=history,
             temperature=0.3,
         )
+        # Ollama drops earlier turns first, which leaves the excerpts complete. It cuts into them
+        # when they and the last message do not fit.
+        if _prompt_was_cut(resp, [history[0], history[-1]]):
+            logger.warning("Chat prompt exceeds the context length of %s", model_name)
+            return _CHAT_CONTEXT_REPLY
         reply = (resp.choices[0].message.content or "").strip() or "(empty reply)"
         invalid_ids = _invalid_chat_citation_ids(reply, prompt_chunks)
         if invalid_ids:
@@ -591,6 +641,9 @@ def chat_followup_policy_qa(
                 messages=correction,
                 temperature=0.1,
             )
+            if _prompt_was_cut(resp, [correction[0], correction[-1]]):
+                logger.warning("Chat correction exceeds the context length of %s", model_name)
+                return _CHAT_CONTEXT_REPLY
             reply = (resp.choices[0].message.content or "").strip() or "(empty reply)"
             invalid_ids = _invalid_chat_citation_ids(reply, prompt_chunks)
             if invalid_ids:
@@ -605,6 +658,8 @@ def chat_followup_policy_qa(
                 )
     except (RateLimitError, AuthenticationError, APIConnectionError, BadRequestError) as e:
         logger.warning("Chat LLM request failed: %s", type(e).__name__, exc_info=True)
+        if isinstance(e, BadRequestError) and _CONTEXT_ERROR_RE.search(str(e)):
+            return _CHAT_CONTEXT_REPLY
         if use_ollama:
             return (
                 "RegBot could not reach the local Ollama service.\n\n"
