@@ -264,7 +264,7 @@ python -m pytest -q
 - `HF_HUB_DOWNLOAD_TIMEOUT`: Hugging Face Hub download timeout in seconds (embedding model on first use). The app sets a higher default when unset; increase if you see read timeouts.
 - `REGBOT_HF_ENDPOINT`: If set, copied to `HF_ENDPOINT` (e.g. `https://hf-mirror.com` where Hub mirrors are used).
 - `HF_HUB_OFFLINE`: Set to `1` to skip Hub access and load the embedding model from the local cache.
-- `REGBOT_MIN_TOKEN_OVERLAP`: Minimum **token recall** between each LLM or offline-fallback recommendation and its cited chunk texts (default `0.06`). Set to `0` to disable dropping low-overlap rows.
+- `REGBOT_MIN_TOKEN_OVERLAP`: Minimum **token recall** between each LLM or offline-fallback recommendation and its cited chunk texts, excluding common words (default `0.06`). Set to `0` to disable dropping low-overlap rows.
 - `REGBOT_SEMANTIC_CANDIDATES` / `REGBOT_BM25_CANDIDATES`: Candidate pool sizes feeding reciprocal rank fusion (defaults `12` / `48`). Lexical weighting was measured to beat balanced pools — see `docs/eval_results.md` §2.
 - `REGBOT_FUSION`: `max` (default) takes each chunk's best channel; `sum` restores classic additive RRF. See `docs/eval_results.md` §4c.
 - `REGBOT_MAX_CHUNKS_PER_PROVISION`: How many chunks of one provision (document + section) may occupy the result list (default `2`; `0` disables). A reviewer wants distinct applicable rules, not repeated fragments of one — see `docs/eval_results.md` §4g.

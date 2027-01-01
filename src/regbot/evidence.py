@@ -20,10 +20,10 @@ approved anything, and RegBot issues no compliance decisions.
 from __future__ import annotations
 
 import re
-from typing import Any, Dict, List, Optional, Sequence, Set
+from typing import Any, Dict, List, Optional, Sequence
 
 from src.regbot.jurisdiction import chunk_jurisdiction_tags
-from src.regbot.text_utils import tokenize
+from src.regbot.text_utils import grounding_tokens
 
 MAX_QUOTE_CHARS = 320
 
@@ -44,60 +44,6 @@ _GOVERNANCE_HINTS: Dict[str, str] = {
 _FRAMEWORK_HINTS: Dict[str, str] = {
     "GDPR": "Data Protection Officer (GDPR Art. 37)",
     "REWS": "GA4GH REWS guidance; institutional REC/IRB",
-}
-
-# Tokens too common in policy prose to signal a real lexical link.
-_STOPWORDS: Set[str] = {
-    "the",
-    "a",
-    "an",
-    "and",
-    "or",
-    "of",
-    "to",
-    "in",
-    "for",
-    "on",
-    "with",
-    "by",
-    "is",
-    "are",
-    "be",
-    "as",
-    "that",
-    "this",
-    "it",
-    "at",
-    "from",
-    "should",
-    "must",
-    "may",
-    "can",
-    "will",
-    "any",
-    "all",
-    "not",
-    "if",
-    "when",
-    "where",
-    "what",
-    "how",
-    "why",
-    "who",
-    "whom",
-    "whose",
-    "whether",
-    "happen",
-    "happens",
-    "which",
-    "their",
-    "its",
-    "such",
-    "these",
-    "data",
-    "use",
-    "used",
-    "using",
 }
 
 
@@ -126,7 +72,7 @@ def select_quote(
     Returns verbatim text (whitespace-normalized only). Falls back to the chunk's opening
     span when nothing overlaps, so evidence is never silently empty.
     """
-    rec_tokens = set(tokenize(recommendation_text)) - _STOPWORDS
+    rec_tokens = grounding_tokens(recommendation_text)
     sentences = split_sentences(chunk_text)
     if not sentences:
         return ""
@@ -134,7 +80,7 @@ def select_quote(
     best = ""
     best_score = -1.0
     for sent in sentences:
-        sent_tokens = set(tokenize(sent)) - _STOPWORDS
+        sent_tokens = grounding_tokens(sent)
         if not sent_tokens:
             continue
         shared = len(rec_tokens & sent_tokens)
@@ -154,8 +100,8 @@ def select_quote(
 
 def shared_terms(recommendation_text: str, chunk_text: str, *, limit: int = 6) -> List[str]:
     """Content words appearing in both texts, longest first (longer terms are more specific)."""
-    rec_tokens = {t for t in tokenize(recommendation_text) if len(t) > 3} - _STOPWORDS
-    chunk_tokens = {t for t in tokenize(chunk_text) if len(t) > 3} - _STOPWORDS
+    rec_tokens = {t for t in grounding_tokens(recommendation_text) if len(t) > 3}
+    chunk_tokens = {t for t in grounding_tokens(chunk_text) if len(t) > 3}
     shared = sorted(rec_tokens & chunk_tokens, key=lambda t: (-len(t), t))
     return shared[:limit]
 
