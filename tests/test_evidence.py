@@ -358,6 +358,51 @@ class TestReportIntegration(unittest.TestCase):
         self.assertEqual(report["recommendations"], [])
         self.assertTrue(report["needs_human_review"])
 
+    def test_offline_fallback_respects_custom_min_token_overlap(self) -> None:
+        import os
+        from unittest import mock
+
+        # Default MIN_TOKEN_OVERLAP is low (~0.06). A high caller threshold must
+        # still be applied on the offline path; otherwise weak matches are kept.
+        with mock.patch.dict(os.environ, {"REGBOT_LLM_PROVIDER": "openai"}):
+            report = analyze_compliance(
+                "This study shares genomic data with collaborators.",
+                CHUNKS,
+                study_type="genomic_research",
+                api_key=None,
+                min_token_overlap=0.95,
+            )
+        self.assertEqual(report["recommendations"], [])
+        self.assertTrue(report["needs_human_review"])
+        self.assertIn("low_overlap", report.get("review_reasons", []))
+        overlap = report["grounding"]["overlap"]
+        self.assertFalse(overlap.get("skipped", False))
+
+    def test_api_error_fallback_respects_custom_min_token_overlap(self) -> None:
+        import os
+        from unittest import mock
+
+        from openai import APIConnectionError
+
+        client = mock.Mock()
+        client.chat.completions.create.side_effect = APIConnectionError(request=mock.Mock())
+
+        with (
+            mock.patch.dict(os.environ, {"REGBOT_LLM_PROVIDER": "openai"}),
+            mock.patch("src.regbot.compliance.OpenAI", return_value=client),
+        ):
+            report = analyze_compliance(
+                "This study shares genomic data with collaborators.",
+                CHUNKS,
+                study_type="genomic_research",
+                api_key="sk-test",
+                min_token_overlap=0.95,
+            )
+        self.assertIn("LLM request did not complete", report["notes"])
+        self.assertEqual(report["recommendations"], [])
+        self.assertTrue(report["needs_human_review"])
+        self.assertIn("low_overlap", report.get("review_reasons", []))
+
     def test_ollama_client_disables_environment_proxies(self) -> None:
         import os
         from unittest import mock

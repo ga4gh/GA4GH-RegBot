@@ -145,6 +145,7 @@ def _fallback_report(
     chunks: List[Dict[str, Any]],
     *,
     grounding_strict: bool = True,
+    min_token_overlap: Optional[float] = None,
 ) -> Dict[str, Any]:
     """Heuristic output when no LLM is available, with evidence selected lexically."""
     consent_l = consent.lower()
@@ -190,10 +191,11 @@ def _fallback_report(
             {"text": recommendation, "evidence_chunk_ids": evidence_ids}
         )
 
+    overlap_floor = MIN_TOKEN_OVERLAP if min_token_overlap is None else float(min_token_overlap)
     recommendations, overlap = filter_recommendations_by_token_overlap(
         fallback_recommendations,
         chunks,
-        min_overlap=MIN_TOKEN_OVERLAP,
+        min_overlap=overlap_floor,
     )
 
     selected_ids = list(
@@ -240,6 +242,7 @@ def _fallback_after_api_error(
     grounding_strict: bool,
     error_code: str,
     action: str,
+    min_token_overlap: Optional[float] = None,
 ) -> Dict[str, Any]:
     """Offline heuristic when the LLM request fails (quota, auth, Ollama down, network, etc.)."""
     out = _fallback_report(
@@ -247,6 +250,7 @@ def _fallback_after_api_error(
         study_type,
         chunks,
         grounding_strict=grounding_strict,
+        min_token_overlap=min_token_overlap,
     )
     out["notes"] = (
         "LLM request did not complete; using offline keyword heuristic instead. "
@@ -305,6 +309,7 @@ def analyze_compliance(
             study_type,
             chunks,
             grounding_strict=grounding_strict,
+            min_token_overlap=overlap_floor,
         )
 
     evidence, prompt_chunks = _format_evidence(chunks)
@@ -399,6 +404,7 @@ def analyze_compliance(
                 grounding_strict=grounding_strict,
                 error_code=error_code,
                 action=action,
+                min_token_overlap=overlap_floor,
             )
         except APIConnectionError:
             logger.warning("Compliance LLM connection failed", exc_info=True)
@@ -415,6 +421,7 @@ def analyze_compliance(
                 grounding_strict=grounding_strict,
                 error_code=error_code,
                 action=action,
+                min_token_overlap=overlap_floor,
             )
         except BadRequestError as e:
             # Ollama cuts the prompt silently for models such as llama3, but answers with
