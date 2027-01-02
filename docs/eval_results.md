@@ -13,12 +13,70 @@ python -m src.main benchmark --gold examples/eval/gold_ga4gh.yaml \
 ```
 
 > **Status:** the gold set was drafted by the contributor and is **not yet mentor-reviewed**.
-> The current 85-document / 8,053-chunk run is an engineering regression baseline, not an
+> The current 85-document / 8,019-chunk run is an engineering regression baseline, not an
 > independently validated benchmark or a legal-quality claim. Independent review remains pending.
 
 ---
 
-## 0. Current deployment-aligned engineering baseline (2026-10-29)
+## 0. Current deployment-aligned engineering baseline (2027-01-01)
+
+pypdf **7.2.0** fixes CVE-2026-150312 (memory use of crafted character maps), which affects
+every earlier release and stopped the CI dependency audit. It also changes plain extraction. A
+text move that no text follows no longer breaks the line (py-pdf/pypdf#4432; undoing only that
+change brings the old output back), so four GA4GH policies that 6.21.4 extracted one word per
+line (COVID-19 responsible sharing, diversity in datasets, genetic discrimination, genomic
+newborn screening) now read normally and are no longer re-extracted in layout mode. Word gaps
+are also measured better, so fewer words are split.
+
+The loader now drops spaces at line ends. Layout cleanup already did; plain mode kept them, and
+they count towards the 900-character chunk window although they are invisible: 37% of non-empty
+lines ended in one under 6.21.4 and 44% under 7.2.0. The upgrade needs this step:
+
+| Loader | Chunks | Provision recall@8 | Chunk recall@8 | MRR@8 | Hit rate@8 |
+|---|---:|---:|---:|---:|---:|
+| 6.21.4 (previous baseline) | 8,053 | 0.9102 | 0.7110 | 0.5992 | 0.8537 |
+| 7.2.0 alone | 8,051 | **0.8992**, below the floor | 0.7082 | 0.5878 | 0.8537 |
+| 7.2.0, line ends trimmed (current) | 8,019 | 0.9053 | 0.7346 | 0.5951 | 0.8780 |
+| 6.21.4, line ends trimmed (control) | 8,022 | 0.9102 | 0.7395 | 0.6030 | 0.8780 |
+
+With 7.2.0 alone, the line-end spaces leave a short tail chunk on page 23 of the
+newborn-screening tool that pushes a GDPR provision out of the top 8 for q09. Trimming restores
+it, and the control shows that trimming also helps without the upgrade, so it is not fitted to
+that query.
+
+The loader's output for all 38 corpus PDFs was compared between the two baselines. Ignoring
+whitespace, 1,285 of 1,342 pages hold the same characters in the same order. On those pages 2,255
+spaces are gone (`incarcerati on` → `incarceration`, `subjects , etc.` → `subjects, etc.`) and
+710 are new, 96% of them between words that ran together in the diversity policy and the
+large-scale consent clauses. The other pages differ in the reading order of tables and footnote markers, in
+bullets, zero-width characters and one header line that were missing before, and in one repeated
+footer that is now stripped from every page. Run-on tokens of 20+ letters fall from 39 to 30.
+
+A clean rebuild ingested **85 documents / 8,019 chunks** (6,475 primary, 1,534 translation,
+10 summary) with no missing files or errors. Chunks of text sources are unchanged; ids of PDF
+chunks shift with the new boundaries (7,288 of 8,053 ids are kept). Gold v0.9 resolved **56/56
+anchors**; all **41 queries** scored. Per-query results, input hashes and installed versions:
+[`benchmarks/2027-01-01.json`](benchmarks/2027-01-01.json), recorded on Python 3.11.14, CPU.
+
+| k | Provision recall | Chunk recall | Precision@returned | MRR | Hit rate |
+|---:|---:|---:|---:|---:|---:|
+| 1 | 0.5240 | 0.2970 | 0.4146 | 0.4146 | 0.4146 |
+| 3 | 0.7850 | 0.6375 | 0.3008 | 0.5772 | 0.7805 |
+| 5 | 0.8528 | 0.6708 | 0.2049 | 0.5870 | 0.8293 |
+| 8 | 0.9053 | 0.7346 | 0.1494 | 0.5951 | 0.8780 |
+
+Provision recall@8 is 0.0049 lower, all of it from q29. 6.21.4 put a space before a comma on two
+pages of the Japanese guidelines; without it the unchanged gold phrase also matches pages 24 and
+29. The three pages found before (22, 26, 27) are still in the top 8 and page 24 joins them, but
+page 29 does not, so the query scores 4/5 instead of 3/3. Two queries improve: the gold passage
+of q06 moves from rank 6 to 3, and that of q19, missed before, is at rank 6. The gold passage of
+q41 drops from rank 1 to 2, which lowers hit rate and MRR at k = 1.
+
+Two independent benchmark processes returned identical JSON; the `0.90` floor passed and
+the negative control `0.906` failed as expected. The gold set is unchanged. This remains a
+contributor-labelled engineering baseline, not independent relevance validation.
+
+### Previous rebuild (2026-10-29, pypdf 6.21.4)
 
 pypdf **6.21.4** closes the eleven advisories published against 6.19.0 (fixed between 6.20.0
 and 6.21.2). From 6.20.0, layout mode measures the gap between two text runs against a space
@@ -48,7 +106,7 @@ decoded to ✓, some wrapped lines joined with a space). The Human Biomedical Re
 Regulations 2017 keep 24 run-on section headings (`Declarationofcompliance`) under both
 releases, because their plain extraction stays below the 5-per-mille trigger.
 
-A clean rebuild ingested **85 documents / 8,053 chunks** (6,503 primary, 1,540 translation,
+That rebuild ingested **85 documents / 8,053 chunks** (6,503 primary, 1,540 translation,
 10 summary) with no missing files or errors. Every chunk id matches the 2026-10-16 store; 156
 chunk texts changed, all in the eight ingested documents above (the corpus ingests the privacy
 policy's text export, not its PDF). Gold v0.9 resolved **56/56 anchors**; all **41 queries**
@@ -65,8 +123,7 @@ CI version (the 2026-10-16 run used 3.12.15).
 | 8 | 0.9102 | 0.7110 | 0.1433 | 0.5992 | 0.8537 |
 
 Two independent benchmark processes returned identical JSON; the `0.90` floor passed and
-the negative control `0.911` failed as expected. The gold set is unchanged. This remains a
-contributor-labelled engineering baseline, not independent relevance validation.
+the negative control `0.911` failed as expected.
 
 ### Previous rebuild (2026-10-16, pypdf 6.19.0)
 

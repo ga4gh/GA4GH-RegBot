@@ -179,6 +179,16 @@ class TestPdfTextCleanup(unittest.TestCase):
         self.assertIn("review", repaired)
         self.assertIn("Research", repaired)
 
+    def test_plain_extraction_drops_line_end_spaces(self) -> None:
+        from src.regbot.ingestion import _load_pdf
+
+        page = Mock()
+        page.extract_text.return_value = "Consent must be \ninformed.\t\n \n  Indented line  "
+        with patch("src.regbot.ingestion.PdfReader", return_value=Mock(pages=[page])):
+            result = _load_pdf("stub.pdf")
+        self.assertEqual(result, [("Consent must be\ninformed.\n\n  Indented line", 1)])
+        page.extract_text.assert_called_once_with()
+
 
 class TestStatutoryLayoutFallback(unittest.TestCase):
     def _numbered_lines(self, side: str, numbers=(5, 10, 15)) -> str:

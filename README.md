@@ -5,12 +5,12 @@
 RegBot is an open-source tool for the Global Alliance for Genomics and Health [Regulatory and Ethics Work Stream (REWS)](https://www.ga4gh.org/genomic-data-toolkit/regulatory-ethics-toolkit/) and cross-border genomic data sharing. It complements the Alliance’s Regulatory & Ethics Toolkit by retrieving GA4GH and related policy provisions against researcher-supplied consent / data-use text and returning citation-grounded JSON for DPO, IRB, and DAC review—not compliance rulings or legal advice.
 
 **Release status:** `0.1.0` release candidate. Implementation, corpus rebuild, the
-41-query contributor-labelled benchmark on the full 85-document corpus (8,053 chunks), API/UI checks, and
+41-query contributor-labelled benchmark on the full 85-document corpus (8,019 chunks), API/UI checks, and
 local Ollama validation are complete. The scheduled benchmark now enforces the engineering
 regression floor `provision_recall@8 >= 0.90`. Independent mentor review of the gold set is
 still pending, so the measured baseline is not an independently validated performance claim.
 Dependencies were re-audited on 2026-10-28 (Pillow 13.0.0, Next.js 16.4.3), and pypdf is at
-6.21.4 with no audit exceptions. PDF extraction mode is chosen from the extracted text rather
+7.2.0 with no audit exceptions. PDF extraction mode is chosen from the extracted text rather
 than the pypdf release, and layout mode corrects the space width of fonts that have no space
 glyph, which pypdf 6.20+ otherwise collapses in the Singapore statutes (`docs/eval_results.md`
 §0). The Chroma HTTP-server exceptions for the embedded-client architecture are reviewed, with
@@ -29,7 +29,7 @@ prior frontend checks, in `docs/RELEASE_CHECKLIST.md`.
 
 - **Ingest** policy PDFs or `.txt` files into a local **Chroma** store plus a JSON manifest. Chunks carry `source`, `page`, `category`, `document_id`, `jurisdiction`, `framework`, `content_type` (`primary` source text, non-authoritative/reference `translation`, or contributor `summary` — each badged in the UI), and `section` (every heading the chunk spans) where the source is line-structured.
 - **Hybrid retrieval**: exact cosine embedding search + **BM25**, fused by reciprocal rank (best-channel `max` by default; `REGBOT_FUSION=sum` for classic additive RRF). `jurisdiction` / `framework` / `category` filters scope the candidate search itself, not just the output. Ranking is deterministic — identical inputs give identical results across runs.
-- **Compliance pass**: JSON-mode LLM via **[Ollama](https://ollama.com) by default** (e.g. `llama3`, configurable with `REGBOT_OLLAMA_MODEL`). Set `REGBOT_LLM_PROVIDER=openai` and `OPENAI_API_KEY` to use OpenAI instead. If no LLM is reachable, the keyword fallback keeps only recommendations with lexical support from a retrieved chunk and escalates unsupported rows for human review.
+- **Compliance pass**: JSON-mode LLM via **[Ollama](https://ollama.com) by default** (e.g. `llama3`, configurable with `REGBOT_OLLAMA_MODEL`). Set `REGBOT_LLM_PROVIDER=openai` and `OPENAI_API_KEY` to use OpenAI instead. If no LLM is reachable, or the prompt does not fit into its context, the keyword fallback keeps only recommendations with lexical support from a retrieved chunk and escalates unsupported rows for human review.
 - **Web UI** (recommended): FastAPI + Next.js in `frontend/` — see **Run the web UI** below.
 - **Streamlit UI** (legacy): upload + paste flows (`src/streamlit_app.py`).
 - **CLI**: `python -m src.main …` (see below).
@@ -85,7 +85,7 @@ export REGBOT_ADMIN_PASSWORD='replace-with-a-long-admin-password'
   server restart. For HTTPS deployment, also set `REGBOT_COOKIE_SECURE=1`.
 
 - **LLM (default: local Ollama)**  
-  Install [Ollama](https://ollama.com), run `ollama pull llama3` (or another tag you set in `REGBOT_OLLAMA_MODEL`), and keep the daemon running (`ollama serve` or `brew services start ollama` on macOS). No `OPENAI_API_KEY` is required for this path.
+  Install [Ollama](https://ollama.com), run `ollama pull llama3` (or another tag you set in `REGBOT_OLLAMA_MODEL`), and keep the daemon running (`ollama serve` or `brew services start ollama` on macOS). No `OPENAI_API_KEY` is required for this path. Ollama's default context is too small for many consent texts: see `OLLAMA_CONTEXT_LENGTH` under **Environment variables**.
 
 - **Embeddings (first ingest)**  
   The embedding model is downloaded from Hugging Face on first use. If downloads are slow or fail, try a longer timeout (`HF_HUB_DOWNLOAD_TIMEOUT`, seconds) or a mirror (`REGBOT_HF_ENDPOINT=https://hf-mirror.com` — sets `HF_ENDPOINT` for the Hub client).
@@ -252,6 +252,7 @@ python -m pytest -q
 - `REGBOT_OLLAMA_MODEL`: Tag known to Ollama (default `llama3`). Examples: `llama3`, `mistral`, `mistral:latest`.
 - `REGBOT_OLLAMA_BASE_URL`: Ollama HTTP host only (default `http://127.0.0.1:11434`); `/v1` is appended automatically for the OpenAI-compatible routes.
 - `REGBOT_OLLAMA_API_KEY`: Sent as the Bearer/API key to Ollama’s shim (default `ollama`; ignored by Ollama).
+- `OLLAMA_CONTEXT_LENGTH`: Read by the **Ollama server**, not by RegBot. The default on machines with less than 24 GiB of GPU memory is 4,096 tokens. With `llama3`, this is enough for an English consent text of about 5,000 characters; with `mistral`, or in Chinese, Japanese or Korean, for much less. Stop a running Ollama and start it with `OLLAMA_CONTEXT_LENGTH=16384 ollama serve`. `llama3` itself holds at most 8,192 tokens, so texts of more than about 20,000 characters also need another model, such as `mistral`. When a prompt does not fit, RegBot uses the keyword fallback and reports `LLM_CONTEXT_TOO_SMALL`.
 - `REGBOT_STORE`: On-disk store directory (default `./data/regbot_store`).
 - `REGBOT_SESSION_SECRET`: Optional random session-signing secret of at least 32 characters. When unset, RegBot creates a per-process secret, so sessions end on restart and cannot span multiple workers. Configure it for production or multi-worker deployments; rotate it to invalidate all sessions.
 - `REGBOT_ADMIN_USERNAME` / `REGBOT_ADMIN_PASSWORD`: Administrator credentials; username defaults to `admin` when its password is set, and the password must contain at least 12 characters.
@@ -264,7 +265,7 @@ python -m pytest -q
 - `HF_HUB_DOWNLOAD_TIMEOUT`: Hugging Face Hub download timeout in seconds (embedding model on first use). The app sets a higher default when unset; increase if you see read timeouts.
 - `REGBOT_HF_ENDPOINT`: If set, copied to `HF_ENDPOINT` (e.g. `https://hf-mirror.com` where Hub mirrors are used).
 - `HF_HUB_OFFLINE`: Set to `1` to skip Hub access and load the embedding model from the local cache.
-- `REGBOT_MIN_TOKEN_OVERLAP`: Minimum **token recall** between each LLM or offline-fallback recommendation and its cited chunk texts (default `0.06`). Set to `0` to disable dropping low-overlap rows.
+- `REGBOT_MIN_TOKEN_OVERLAP`: Minimum **token recall** between each LLM or offline-fallback recommendation and its cited chunk texts, excluding common words (default `0.06`). Set to `0` to disable dropping low-overlap rows.
 - `REGBOT_SEMANTIC_CANDIDATES` / `REGBOT_BM25_CANDIDATES`: Candidate pool sizes feeding reciprocal rank fusion (defaults `12` / `48`). Lexical weighting was measured to beat balanced pools — see `docs/eval_results.md` §2.
 - `REGBOT_FUSION`: `max` (default) takes each chunk's best channel; `sum` restores classic additive RRF. See `docs/eval_results.md` §4c.
 - `REGBOT_MAX_CHUNKS_PER_PROVISION`: How many chunks of one provision (document + section) may occupy the result list (default `2`; `0` disables). A reviewer wants distinct applicable rules, not repeated fragments of one — see `docs/eval_results.md` §4g.
@@ -276,7 +277,7 @@ python -m pytest -q
 - **Embeddings:** `sentence-transformers` + Hugging Face Hub (minimal file set; ONNX-heavy artifacts skipped where possible).
 - **Vector store:** Chroma persistent files under `REGBOT_STORE/chroma` plus `manifest.json`, which holds chunk text and metadata for BM25 and citation audit.
 - **Retrieval:** exact cosine ranking over the stored embeddings (loaded once from Chroma, ranked in process — the ANN index was approximate and made results irreproducible) + `rank-bm25`, fused by reciprocal rank. `jurisdiction` / `framework` / `category` filters restrict the candidate pool before the top-N cut.
-- **LLM:** **Default:** Ollama (`llama3` or `REGBOT_OLLAMA_MODEL`) via OpenAI-compatible chat completions + JSON parsing. **Optional:** `REGBOT_LLM_PROVIDER=openai` with `OPENAI_API_KEY`. **Fallback:** keyword heuristic if OpenAI is selected without a key, or after LLM errors (e.g. Ollama not running).
+- **LLM:** **Default:** Ollama (`llama3` or `REGBOT_OLLAMA_MODEL`) via OpenAI-compatible chat completions + JSON parsing. **Optional:** `REGBOT_LLM_PROVIDER=openai` with `OPENAI_API_KEY`. **Fallback:** keyword heuristic if OpenAI is selected without a key, after LLM errors (e.g. Ollama not running), or when the prompt does not fit into the model's context.
 - **API:** FastAPI (`src/api/app.py`) — signed-cookie authentication and role-protected corpus, chunk, ingest, check, and chat endpoints behind `/api`.
 - **UI:** Next.js in `frontend/` (recommended); Streamlit (`src/streamlit_app.py`) retained as the legacy single-process option.
 - **Access boundary:** Next.js/FastAPI and the legacy Streamlit UI enforce the same roles.

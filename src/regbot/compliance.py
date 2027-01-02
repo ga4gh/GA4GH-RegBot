@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 import logging
 import re
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Sequence
 
 import httpx
 from openai import (
@@ -33,6 +33,7 @@ from src.regbot.grounding import (
     normalize_recommendations,
 )
 from src.regbot.study_type import detect_study_type
+from src.regbot.text_utils import min_prompt_tokens
 from src.regbot.types import RecommendationItem
 
 logger = logging.getLogger(__name__)
@@ -47,10 +48,36 @@ _LEGACY_STATUS_TO_COVERAGE = {
     "unknown": "unknown",
 }
 _CHAT_CITATION_RE = re.compile(r"\[chunk_id=([^\]\s]+)\]")
+_CONTEXT_ERROR_RE = re.compile(r"context[ _](length|size|window)", re.IGNORECASE)
+_CONTEXT_ACTION = (
+    "Give the model a larger context, because the policy excerpts and the consent text do not "
+    "fit into it, or shorten the consent text, then retry. For Ollama, restart the server with "
+    "OLLAMA_CONTEXT_LENGTH=16384. llama3 holds at most 8192 tokens, so a very long text also "
+    "needs another model."
+)
+_CHAT_CONTEXT_REPLY = (
+    "RegBot could not answer from the policy excerpts.\n\n"
+    f"What to do: {_CONTEXT_ACTION}\n\n"
+    "Error code: LLM_CONTEXT_TOO_SMALL"
+)
+
+
+def _prompt_was_cut(resp: Any, messages: Sequence[ChatCompletionMessageParam]) -> bool:
+    """
+    Whether the model read less than ``messages``.
+
+    Ollama drops the start of a prompt that exceeds its context length and still answers with
+    HTTP 200. RegBot's rules and policy excerpts are at the start, so the answer looks normal
+    but rests on none of them. The reported prompt size shows it: it is then below even a low
+    estimate of what the messages need.
+    """
+    used = getattr(getattr(resp, "usage", None), "prompt_tokens", None)
+    needed = sum(min_prompt_tokens(str(m.get("content") or "")) for m in messages)
+    return isinstance(used, int) and 0 < used < needed
 
 
 def _invalid_chat_citation_ids(reply: str, chunks: List[Dict[str, Any]]) -> List[str]:
-    """Return explicit chat citations that are absent from the retrieved evidence set."""
+    """Return explicit chat citations that are absent from the prompt evidence."""
     allow = allowed_chunk_ids(chunks)
     cited = _CHAT_CITATION_RE.findall(reply)
     return sorted({chunk_id for chunk_id in cited if chunk_id not in allow})
@@ -74,8 +101,12 @@ def coverage_from_missing_count(missing_count: int, total_topics: int) -> str:
     return "incomplete"
 
 
-def _format_evidence(chunks: List[Dict[str, Any]], max_chars: int = 12000) -> str:
+def _format_evidence(
+    chunks: List[Dict[str, Any]], max_chars: int = 12000
+) -> tuple[str, List[Dict[str, Any]]]:
+    """Return the prompt excerpts and the chunks included within the limit."""
     parts: List[str] = []
+    included: List[Dict[str, Any]] = []
     used = 0
     for c in chunks:
         meta = c.get("metadata") or {}
@@ -84,12 +115,14 @@ def _format_evidence(chunks: List[Dict[str, Any]], max_chars: int = 12000) -> st
             f"page={meta.get('page',0)} category={meta.get('category','?')}]"
         )
         body = c.get("text", "").strip()
-        block = f"{header}\n{body}\n"
-        if used + len(block) > max_chars:
+        block = f"{header}\n{body}".rstrip()
+        size = len(block) + (2 if parts else 0)
+        if used + size > max_chars:
             break
         parts.append(block)
-        used += len(block)
-    return "\n".join(parts).strip()
+        included.append(c)
+        used += size
+    return "\n\n".join(parts), included
 
 
 def _parse_report_json(raw: str) -> Dict[str, Any]:
@@ -279,8 +312,8 @@ def analyze_compliance(
             min_token_overlap=overlap_floor,
         )
 
-    allow = allowed_chunk_ids(chunks)
-    evidence = _format_evidence(chunks)
+    evidence, prompt_chunks = _format_evidence(chunks)
+    allow = allowed_chunk_ids(prompt_chunks)
     if use_ollama:
         model_name = model or DEFAULT_OLLAMA_MODEL
         client = OpenAI(
@@ -390,6 +423,24 @@ def analyze_compliance(
                 action=action,
                 min_token_overlap=overlap_floor,
             )
+        except BadRequestError as e:
+            # Ollama cuts the prompt silently for models such as llama3, but answers with
+            # HTTP 400 for a model that also reads images.
+            if not _CONTEXT_ERROR_RE.search(str(e)):
+                raise
+            prompt_fits = False
+        else:
+            prompt_fits = not _prompt_was_cut(resp, messages)
+        if not prompt_fits:
+            logger.warning("Compliance prompt exceeds the context length of %s", model_name)
+            return _fallback_after_api_error(
+                consent_text,
+                study_type,
+                chunks,
+                grounding_strict=grounding_strict,
+                error_code="LLM_CONTEXT_TOO_SMALL",
+                action=_CONTEXT_ACTION,
+            )
         parse_issue = None
         try:
             data = _parse_report_json(resp.choices[0].message.content or "")
@@ -430,7 +481,7 @@ def analyze_compliance(
                     "treat recommendations as ungrounded."
                 )
                 out["notes"] = (out.get("notes") or "") + note
-                return apply_phase3_enrichment(out, chunks)
+                return apply_phase3_enrichment(out, prompt_chunks)
             suffix = (
                 "\n\nGROUNDING_FIX_REQUIRED:\n"
                 + "\n".join(f"- {issue}" for issue in audit["issues"])
@@ -444,7 +495,7 @@ def analyze_compliance(
 
         filt, ometa = filter_recommendations_by_token_overlap(
             out["recommendations"],
-            chunks,
+            prompt_chunks,
             min_overlap=overlap_floor,
         )
         out["recommendations"] = filt
@@ -470,7 +521,7 @@ def analyze_compliance(
                     out.get("notes", "")
                     + " Recommendations failed token-overlap checks after retries."
                 )
-                return apply_phase3_enrichment(out, chunks)
+                return apply_phase3_enrichment(out, prompt_chunks)
             suffix = (
                 "\n\nTOKEN_OVERLAP_FIX_REQUIRED:\n"
                 f"- Minimum token recall vs cited chunks: {overlap_floor}\n"
@@ -483,9 +534,9 @@ def analyze_compliance(
         merged["ok"] = True
         out["grounding"] = merged
         out["grounding_attempts"] = attempts
-        return apply_phase3_enrichment(out, chunks)
+        return apply_phase3_enrichment(out, prompt_chunks)
 
-    return apply_phase3_enrichment(out, chunks)
+    return apply_phase3_enrichment(out, prompt_chunks)
 
 
 def chat_followup_policy_qa(
@@ -530,7 +581,7 @@ def chat_followup_policy_qa(
         model_name = model or DEFAULT_LLM_MODEL
         client = OpenAI(api_key=api_key, max_retries=OPENAI_MAX_RETRIES)
 
-    evidence = _format_evidence(chunks)
+    evidence, prompt_chunks = _format_evidence(chunks)
     study_guess = detect_study_type(consent_text)
     system = (
         "You are a research regulatory navigation assistant for genomic data sharing. Not legal advice.\n\n"
@@ -569,10 +620,15 @@ def chat_followup_policy_qa(
             messages=history,
             temperature=0.3,
         )
+        # Ollama drops earlier turns first, which leaves the excerpts complete. It cuts into them
+        # when they and the last message do not fit.
+        if _prompt_was_cut(resp, [history[0], history[-1]]):
+            logger.warning("Chat prompt exceeds the context length of %s", model_name)
+            return _CHAT_CONTEXT_REPLY
         reply = (resp.choices[0].message.content or "").strip() or "(empty reply)"
-        invalid_ids = _invalid_chat_citation_ids(reply, chunks)
+        invalid_ids = _invalid_chat_citation_ids(reply, prompt_chunks)
         if invalid_ids:
-            allow = sorted(allowed_chunk_ids(chunks))
+            allow = sorted(allowed_chunk_ids(prompt_chunks))
             logger.warning("Chat reply cited unknown chunk ids: %s", invalid_ids)
             correction: List[ChatCompletionMessageParam] = [
                 *history,
@@ -581,7 +637,7 @@ def chat_followup_policy_qa(
                     "role": "user",
                     "content": (
                         "Rewrite the complete answer because the previous response cited chunk ids "
-                        f"outside the retrieved evidence set: {invalid_ids}. Use only these exact "
+                        f"outside the policy excerpts in the prompt: {invalid_ids}. Use only these exact "
                         f"chunk ids when citing policy text: {allow}. Do not mention or reuse any "
                         "other chunk id."
                     ),
@@ -592,8 +648,11 @@ def chat_followup_policy_qa(
                 messages=correction,
                 temperature=0.1,
             )
+            if _prompt_was_cut(resp, [correction[0], correction[-1]]):
+                logger.warning("Chat correction exceeds the context length of %s", model_name)
+                return _CHAT_CONTEXT_REPLY
             reply = (resp.choices[0].message.content or "").strip() or "(empty reply)"
-            invalid_ids = _invalid_chat_citation_ids(reply, chunks)
+            invalid_ids = _invalid_chat_citation_ids(reply, prompt_chunks)
             if invalid_ids:
                 logger.warning(
                     "Corrected chat reply still cited unknown chunk ids: %s", invalid_ids
@@ -606,6 +665,8 @@ def chat_followup_policy_qa(
                 )
     except (RateLimitError, AuthenticationError, APIConnectionError, BadRequestError) as e:
         logger.warning("Chat LLM request failed: %s", type(e).__name__, exc_info=True)
+        if isinstance(e, BadRequestError) and _CONTEXT_ERROR_RE.search(str(e)):
+            return _CHAT_CONTEXT_REPLY
         if use_ollama:
             return (
                 "RegBot could not reach the local Ollama service.\n\n"
